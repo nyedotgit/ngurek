@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ngurek Belut 3D</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #87CEEB; touch-action: none; font-family: 'Inter', sans-serif; }
+        #gameCanvas { display: block; width: 100vw; height: 100vh; }
+        
+        /* UI Overlays */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        .pointer-events-auto { pointer-events: auto; }
+        
+        /* Custom progress bar styles */
+        progress {
+            border-radius: 9999px;
+            width: 100%;
+            height: 1.5rem;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);
+        }
+        progress::-webkit-progress-bar {
+            background-color: #374151;
+            border-radius: 9999px;
+        }
+        
+        /* Tension Bar (Red to Yellow) */
+        #tensionBar::-webkit-progress-value {
+            background: linear-gradient(90deg, #10b981 0%, #f59e0b 60%, #ef4444 100%);
+            border-radius: 9999px;
+            transition: width 0.1s linear;
+        }
+        #tensionBar::-moz-progress-bar {
+            background: linear-gradient(90deg, #10b981 0%, #f59e0b 60%, #ef4444 100%);
+            border-radius: 9999px;
+        }
+
+        /* Catch Bar (Blue) */
+        #catchBar::-webkit-progress-value {
+            background: linear-gradient(90deg, #3b82f6 0%, #2563eb 100%);
+            border-radius: 9999px;
+            transition: width 0.1s linear;
+        }
+        #catchBar::-moz-progress-bar {
+            background: linear-gradient(90deg, #3b82f6 0%, #2563eb 100%);
+            border-radius: 9999px;
+        }
+
+        .shake { animation: shake 0.5s infinite; }
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer" class="flex flex-col justify-between p-4">
+        
+        <!-- Header / HUD -->
+        <div class="flex justify-between items-start">
+            <div class="bg-black/60 text-white px-4 py-2 rounded-xl backdrop-blur-sm border border-white/20">
+                <h1 class="text-xl font-bold text-yellow-400">Ngurek 3D</h1>
+                <p class="text-sm">Belut Ditangkap: <span id="scoreDisplay" class="font-bold text-lg">0</span></p>
+            </div>
+            
+            <div id="instruction" class="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-lg animate-pulse">
+                Cari & Klik Lubang Gelap di Lumpur!
+            </div>
+        </div>
+
+        <!-- Mini-Game Panel (Hidden by default) -->
+        <div id="minigamePanel" class="hidden flex-col items-center justify-center w-full max-w-md mx-auto mb-10 bg-black/80 p-6 rounded-2xl border-2 border-yellow-500 backdrop-blur-md shadow-2xl pointer-events-auto">
+            <h2 id="minigameTitle" class="text-2xl font-bold text-white mb-4">Tarik Belutnya!</h2>
+            
+            <div class="w-full mb-4">
+                <div class="flex justify-between text-xs text-gray-300 mb-1 font-bold">
+                    <span>Aman</span>
+                    <span class="text-red-400">AWAS PUTUS!</span>
+                </div>
+                <progress id="tensionBar" value="0" max="100"></progress>
+                <p class="text-center text-xs text-gray-400 mt-1">Ketegangan Senar</p>
+            </div>
+
+            <div class="w-full mb-6">
+                <div class="flex justify-between text-xs text-gray-300 mb-1 font-bold">
+                    <span>Masuk Lubang</span>
+                    <span class="text-blue-400">Berhasil Ditarik!</span>
+                </div>
+                <progress id="catchBar" value="0" max="100"></progress>
+                <p class="text-center text-xs text-gray-400 mt-1">Progres Tarikan</p>
+            </div>
+
+            <button id="pullButton" class="w-full bg-yellow-500 hover:bg-yellow-400 text-black font-bold py-4 px-8 rounded-xl text-xl shadow-[0_4px_0_#b45309] active:shadow-[0_0px_0_#b45309] active:translate-y-1 transition-all select-none">
+                TAHAN UNTUK MENARIK!
+            </button>
+            <p class="text-xs text-gray-300 mt-3 text-center">Lepas tombol jika senar memerah!</p>
+        </div>
+
+        <!-- Start/Game Over Modal -->
+        <div id="modalOverlay" class="absolute inset-0 bg-black/80 flex items-center justify-center pointer-events-auto z-50">
+            <div class="bg-gray-900 border-2 border-gray-700 p-8 rounded-2xl text-center max-w-sm w-full mx-4 shadow-2xl">
+                <h2 id="modalTitle" class="text-3xl font-bold text-yellow-400 mb-2">Ngurek Belut</h2>
+                <p id="modalDesc" class="text-gray-300 mb-6">Rasakan sensasi memancing belut di sawah. Cari lubangnya, tunggu sambarannya, dan adu tarik!</p>
+                <button id="startBtn" class="bg-green-600 hover:bg-green-500 text-white font-bold py-3 px-8 rounded-full text-lg w-full transition-transform hover:scale-105 shadow-lg">
+                    Mulai Mancing
+                </button>
+            </div>
+        </div>
+
+        <!-- Notification Message -->
+        <div id="notification" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black/80 text-white px-6 py-3 rounded-full text-2xl font-bold hidden shadow-xl text-center z-40 transition-opacity">
+            PESAN
+        </div>
+    </div>
+
+    <script>
+        // --- GAME STATE ---
+        let gameState = 'START'; // START, IDLE, WAITING, FIGHTING
+        let score = 0;
+        
+        // Minigame variables
+        let tension = 0;
+        let catchProgress = 0;
+        let isPulling = false;
+        let eelPower = 0;
+        let selectedHole = null;
+        let fishingLine = null;
+        let caughtEelMesh = null;
+        
+        // Timers
+        let biteTimeout;
+        let fightInterval;
+
+        // UI Elements
+        const uiPanel = document.getElementById('minigamePanel');
+        const tensionBar = document.getElementById('tensionBar');
+        const catchBar = document.getElementById('catchBar');
+        const pullBtn = document.getElementById('pullButton');
+        const instruction = document.getElementById('instruction');
+        const modal = document.getElementById('modalOverlay');
+        const startBtn = document.getElementById('startBtn');
+        const modalTitle = document.getElementById('modalTitle');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const notif = document.getElementById('notification');
+
+        // --- THREE.JS SETUP ---
+        const canvas = document.getElementById('gameCanvas');
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Sky blue
+        scene.fog = new THREE.Fog(0x87CEEB, 15, 40);
+
+        const camera = new THREE.Camera();
+        // We will use PerspectiveCamera
+        const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        cam.position.set(0, 12, 12);
+        cam.lookAt(0, 0, -2);
+        
+        // Raycaster for clicking holes
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        // --- LIGHTING ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xfff0dd, 0.8);
+        dirLight.position.set(10, 20, 10);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 1024;
+        dirLight.shadow.mapSize.height = 1024;
+        scene.add(dirLight);
+
+        // --- ENVIRONMENT SETUP ---
+        const holes = []; // Store hole meshes for raycasting
+        const holeGroup = new THREE.Group();
+        scene.add(holeGroup);
+
+        function createEnvironment() {
+            // Mud Terrain
+            const mudGeo = new THREE.PlaneGeometry(40, 40, 64, 64);
+            // Add noise to mud
+            const pos = mudGeo.attributes.position;
+            for(let i=0; i<pos.count; i++) {
+                let z = Math.random() * 0.4;
+                pos.setZ(i, z);
+            }
+            mudGeo.computeVertexNormals();
+
+            const mudMat = new THREE.MeshStandardMaterial({ 
+                color: 0x3d2817, // Dark brown mud
+                roughness: 0.9,
+                metalness: 0.1
+            });
+            const mud = new THREE.Mesh(mudGeo, mudMat);
+            mud.rotation.x = -Math.PI / 2;
+            mud.receiveShadow = true;
+            scene.add(mud);
+
+            // Water puddles (Plane slightly above lower mud parts)
+            const waterGeo = new THREE.PlaneGeometry(40, 40);
+            const waterMat = new THREE.MeshStandardMaterial({
+                color: 0x4a6b63,
+                transparent: true,
+                opacity: 0.7,
+                roughness: 0.1,
+                metalness: 0.8
+            });
+            const water = new THREE.Mesh(waterGeo, waterMat);
+            water.rotation.x = -Math.PI / 2;
+            water.position.y = 0.15; // Water level
+            scene.add(water);
+
+            // Create Eel Holes
+            for(let i=0; i<15; i++) {
+                createHole();
+            }
+        }
+
+        function createHole() {
+            // Hole is a dark circle with a small mud rim
+            const holeMat = new THREE.MeshBasicMaterial({ color: 0x0a0502 });
+            const holeGeo = new THREE.CircleGeometry(0.3, 16);
+            const hole = new THREE.Mesh(holeGeo, holeMat);
+            
+            // Random position within view
+            const x = (Math.random() - 0.5) * 16;
+            const z = (Math.random() - 0.5) * 12 - 2;
+            
+            hole.rotation.x = -Math.PI / 2;
+            hole.position.set(x, 0.4, z); // Slightly above mud bumps
+            
+            // Rim
+            const rimGeo = new THREE.TorusGeometry(0.35, 0.1, 8, 16);
+            const rimMat = new THREE.MeshStandardMaterial({ color: 0x2b1c10, roughness: 1 });
+            const rim = new THREE.Mesh(rimGeo, rimMat);
+            rim.rotation.x = Math.PI / 2;
+            hole.add(rim);
+
+            hole.userData = { active: true }; // Custom data
+            holeGroup.add(hole);
+            holes.push(hole);
+        }
+
+        function drawFishingLine(targetPos) {
+            if(fishingLine) scene.remove(fishingLine);
+            
+            const material = new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 });
+            const points = [];
+            // Line starts from camera bottom right, goes to hole
+            points.push(new THREE.Vector3(3, 2, 8)); 
+            points.push(targetPos);
+
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            fishingLine = new THREE.Line(geometry, material);
+            scene.add(fishingLine);
+        }
+
+        function removeFishingLine() {
+            if(fishingLine) {
+                scene.remove(fishingLine);
+                fishingLine = null;
+            }
+        }
+
+        function showCaughtEel(holePos) {
+            caughtEelMesh = new THREE.Group(); 
+
+            // --- BAGIAN BADAN ---
+            const eelGeo = new THREE.CylinderGeometry(0.08, 0.03, 4, 16, 32);
+            eelGeo.translate(0, 2, 0); 
+            
+            const pos = eelGeo.attributes.position;
+            const originalPos = new Float32Array(pos.count * 3);
+            for(let i = 0; i < pos.count; i++) {
+                originalPos[i*3] = pos.getX(i);
+                originalPos[i*3+1] = pos.getY(i);
+                originalPos[i*3+2] = pos.getZ(i);
+            }
+            eelGeo.userData.originalPos = originalPos;
+
+            const eelMat = new THREE.MeshStandardMaterial({ 
+                color: 0x150d08, 
+                roughness: 0.05, 
+                metalness: 0.8   
+            });
+            
+            const bodyMesh = new THREE.Mesh(eelGeo, eelMat);
+            bodyMesh.name = "body";
+            caughtEelMesh.add(bodyMesh);
+
+            // --- BAGIAN KEPALA ---
+            const headGroup = new THREE.Group();
+            headGroup.name = "headGroup";
+            
+            // Batok Kepala
+            const headGeo = new THREE.SphereGeometry(0.12, 16, 16);
+            headGeo.scale(1, 0.8, 1.2);
+            const headMesh = new THREE.Mesh(headGeo, eelMat);
+            headGroup.add(headMesh);
+
+            // Rahang Atas
+            const upperJawGeo = new THREE.ConeGeometry(0.08, 0.25, 16);
+            upperJawGeo.translate(0, 0.125, 0);
+            upperJawGeo.rotateX(Math.PI / 2);
+            const upperJaw = new THREE.Mesh(upperJawGeo, eelMat);
+            upperJaw.position.set(0, -0.02, 0.05);
+            headGroup.add(upperJaw);
+
+            // Rahang Bawah (Menganga/Terbuka)
+            const lowerJawGeo = new THREE.ConeGeometry(0.07, 0.2, 16);
+            lowerJawGeo.translate(0, 0.1, 0);
+            lowerJawGeo.rotateX(Math.PI / 2 + 0.4); 
+            const lowerJaw = new THREE.Mesh(lowerJawGeo, eelMat);
+            lowerJaw.position.set(0, -0.05, 0.05);
+            headGroup.add(lowerJaw);
+
+            // Mata
+            const eyeGeo = new THREE.SphereGeometry(0.025, 8, 8);
+            const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const pupilGeo = new THREE.SphereGeometry(0.012, 8, 8);
+            const pupilMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+
+            // Mata Kiri
+            const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+            leftEye.position.set(0.08, 0.04, 0.08);
+            const leftPupil = new THREE.Mesh(pupilGeo, pupilMat);
+            leftPupil.position.set(0.09, 0.04, 0.1);
+            
+            // Mata Kanan
+            const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+            rightEye.position.set(-0.08, 0.04, 0.08);
+            const rightPupil = new THREE.Mesh(pupilGeo, pupilMat);
+            rightPupil.position.set(-0.09, 0.04, 0.1);
+
+            headGroup.add(leftEye, leftPupil, rightEye, rightPupil);
+            
+            // Posisikan kepala di ujung atas badan (y=4)
+            headGroup.position.set(0, 4, 0);
+            caughtEelMesh.add(headGroup);
+
+            caughtEelMesh.position.copy(holePos);
+            scene.add(caughtEelMesh);
+        }
+
+        function showNotification(text, colorClass = "text-white") {
+            notif.innerHTML = text;
+            notif.className = `absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black/90 ${colorClass} px-8 py-4 rounded-full text-3xl font-black shadow-[0_0_20px_rgba(0,0,0,0.8)] z-40 transition-opacity`;
+            notif.style.display = 'block';
+            setTimeout(() => {
+                notif.style.display = 'none';
+            }, 2000);
+        }
+
+        function resetState() {
+            gameState = 'IDLE';
+            tension = 0;
+            catchProgress = 0;
+            selectedHole = null;
+            removeFishingLine();
+            if(caughtEelMesh) {
+                scene.remove(caughtEelMesh);
+                caughtEelMesh = null;
+            }
+            uiPanel.classList.add('hidden');
+            instruction.innerText = "Cari & Klik Lubang Gelap!";
+            instruction.className = "bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-lg animate-pulse";
+            document.body.classList.remove('shake');
+        }
+
+        // --- EVENT LISTENERS ---
+        window.addEventListener('resize', () => {
+            cam.aspect = window.innerWidth / window.innerHeight;
+            cam.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        startBtn.addEventListener('click', () => {
+            modal.style.display = 'none';
+            resetState();
+        });
+
+        // Handle Clicking Holes
+        window.addEventListener('pointerdown', (event) => {
+            if(gameState !== 'IDLE') return;
+            if(event.target.id === 'pullButton') return;
+
+            // Calculate mouse position in normalized device coordinates (-1 to +1)
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, cam);
+            const intersects = raycaster.intersectObjects(holes);
+
+            if (intersects.length > 0) {
+                const hit = intersects[0].object;
+                if(hit.userData.active) {
+                    startFishing(hit);
+                }
+            }
+        });
+
+        // Minigame Buttons Interaction
+        const startPulling = (e) => {
+            e.preventDefault();
+            if(gameState === 'FIGHTING') isPulling = true;
+        };
+        const stopPulling = (e) => {
+            e.preventDefault();
+            isPulling = false;
+        };
+
+        pullBtn.addEventListener('mousedown', startPulling);
+        pullBtn.addEventListener('touchstart', startPulling);
+        window.addEventListener('mouseup', stopPulling);
+        window.addEventListener('touchend', stopPulling);
+
+        function startFishing(holeMesh) {
+            gameState = 'WAITING';
+            selectedHole = holeMesh;
+            drawFishingLine(holeMesh.position);
+            
+            instruction.innerText = "Ssst... Tunggu belut makan umpan...";
+            instruction.className = "bg-yellow-600 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-lg";
+
+            // Random wait time before bite (2 - 5 seconds)
+            const waitTime = Math.random() * 3000 + 2000;
+            biteTimeout = setTimeout(triggerBite, waitTime);
+        }
+
+        function triggerBite() {
+            if(gameState !== 'WAITING') return;
+            gameState = 'FIGHTING';
+            
+            // UI Update
+            uiPanel.classList.remove('hidden');
+            uiPanel.classList.add('flex');
+            instruction.innerText = "BELUT MENYAMBAR! TARIK!!";
+            instruction.className = "bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-semibold shadow-lg animate-bounce";
+            document.body.classList.add('shake'); // Add CSS shake effect
+
+            tension = 20;
+            catchProgress = 10;
+            updateBars();
+            
+            // Randomize Eel Power periodically
+            setInterval(() => {
+                if(gameState === 'FIGHTING') {
+                    eelPower = Math.random() * 0.8 + 0.2; // 0.2 to 1.0 strength
+                }
+            }, 1000);
+        }
+
+        function processMiniGame() {
+            if (gameState !== 'FIGHTING') return;
+
+            // Base tension logic
+            if (isPulling) {
+                tension += 0.4 * (1 + eelPower); // Increases faster if eel pulls hard
+                catchProgress += 0.25; // Pulling eel out
+            } else {
+                tension -= 0.6; // Recovers when letting go
+                catchProgress -= 0.1 * eelPower; // Eel slips back a bit
+            }
+
+            // Eel passive struggle
+            if(eelPower > 0.7) tension += 0.1; // Big struggle adds tension anyway
+
+            // Clamp values
+            tension = Math.max(0, Math.min(tension, 100));
+            catchProgress = Math.max(0, Math.min(catchProgress, 100));
+
+            updateBars();
+            vibrateLine();
+
+            // Win/Loss Condition
+            if (tension >= 100) {
+                loseFishing("Senar Putus!");
+            } else if (catchProgress >= 100) {
+                winFishing();
+            }
+        }
+
+        function updateBars() {
+            tensionBar.value = tension;
+            catchBar.value = catchProgress;
+        }
+
+        function vibrateLine() {
+            // Visual feedback on the line based on tension
+            if(fishingLine && selectedHole) {
+                const points = fishingLine.geometry.attributes.position;
+                const shakeLvl = tension / 500;
+                // Move start point slightly
+                points.setXYZ(0, 3 + (Math.random()-0.5)*shakeLvl, 2 + (Math.random()-0.5)*shakeLvl, 8);
+                fishingLine.geometry.attributes.position.needsUpdate = true;
+            }
+        }
+
+        function loseFishing(reason) {
+            gameState = 'END';
+            uiPanel.classList.add('hidden');
+            document.body.classList.remove('shake');
+            removeFishingLine();
+            showNotification(reason, "text-red-500");
+            
+            setTimeout(resetState, 2000);
+        }
+
+        function winFishing() {
+            gameState = 'END';
+            uiPanel.classList.add('hidden');
+            document.body.classList.remove('shake');
+            
+            score++;
+            scoreDisplay.innerText = score;
+            showNotification("DAPAT BELUT!", "text-green-400");
+            
+            // Mark hole as inactive/used
+            if(selectedHole) selectedHole.userData.active = false;
+            
+            showCaughtEel(selectedHole.position);
+
+            setTimeout(() => {
+                resetState();
+                // Respawn a new hole after catching
+                createHole();
+            }, 3000);
+        }
+
+        createEnvironment();
+
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = clock.getElapsedTime();
+
+            if (gameState === 'FIGHTING') {
+                processMiniGame();
+            }
+
+            // Animate Caught Eel (Animasi Meliuk-liuk)
+            if (caughtEelMesh) {
+                // Belut ditarik naik perlahan
+                if(caughtEelMesh.position.y < 3) {
+                    caughtEelMesh.position.y += 0.06;
+                }
+                
+                // Rotasi tubuh secara keseluruhan
+                caughtEelMesh.rotation.y = time * 1.5;
+
+                const body = caughtEelMesh.getObjectByName("body");
+                const head = caughtEelMesh.getObjectByName("headGroup");
+
+                if (body && head) {
+                    const geo = body.geometry;
+                    const pos = geo.attributes.position;
+                    const orig = geo.userData.originalPos;
+
+                    let topX = 0, topZ = 0;
+                    let topRotX = 0, topRotZ = 0;
+
+                    for(let i = 0; i < pos.count; i++) {
+                        const ox = orig[i*3];
+                        const oy = orig[i*3+1];
+                        const oz = orig[i*3+2];
+                        
+                        // Semakin ke atas badannya (oy besar), liukannya semakin kuat
+                        const wriggleX = Math.sin(oy * 2.5 + time * 20) * (oy * 0.12);
+                        const wriggleZ = Math.cos(oy * 2.0 + time * 18) * (oy * 0.12);
+
+                        pos.setX(i, ox + wriggleX);
+                        pos.setZ(i, oz + wriggleZ);
+
+                        // Ambil posisi vertex teratas untuk kepala (y sekitar 4)
+                        if (oy > 3.9) {
+                            topX = wriggleX;
+                            topZ = wriggleZ;
+                            // Menghitung kemiringan kepala mengikuti arah liukan badan
+                            topRotZ = -Math.cos(oy * 2.5 + time * 20) * 0.4; 
+                            topRotX = Math.sin(oy * 2.0 + time * 18) * 0.4;
+                        }
+                    }
+                    
+                    pos.needsUpdate = true;
+                    geo.computeVertexNormals(); 
+
+                    // Sinkronisasi posisi & rotasi kepala dengan ujung badan
+                    head.position.set(topX, 4, topZ);
+                    head.rotation.set(topRotX, 0, topRotZ);
+
+                    // Sambungkan tali pancing ke mulut belut
+                    if (fishingLine) {
+                        // Ambil koordinat mulut dalam ruang dunia (world space)
+                        const mouthPos = new THREE.Vector3(0, -0.05, 0.25);
+                        head.localToWorld(mouthPos);
+                        
+                        // Update ujung tali (titik index 1) ke posisi mulut belut
+                        fishingLine.geometry.attributes.position.setXYZ(1, mouthPos.x, mouthPos.y, mouthPos.z);
+                        fishingLine.geometry.attributes.position.needsUpdate = true;
+                    }
+                }
+            }
+
+            // Slowly animate water
+            // Note: Since it's a simple plane without dense vertices, we just bob it slightly
+            scene.children.forEach(child => {
+                if(child.material && child.material.transparent) {
+                    child.position.y = 0.15 + Math.sin(time) * 0.02;
+                }
+            });
+
+            renderer.render(scene, cam);
+        }
+
+        // Start animation immediately
+        window.onload = function() {
+            animate();
+        };
+
+    </script>
+</body>
+</html>
